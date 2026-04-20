@@ -3,18 +3,24 @@
     "id": "11111111-1111-1111-1111-111111111111",
     "title": "ASU Career Fair",
     "date": "2026-04-22T18:00:00Z",
-    "location": "Memorial Union, Tempe"
+    "location": "Memorial Union, Tempe",
+    "latitude": 33.41735,
+    "longitude": -111.93465
   },
   {
     "id": "22222222-2222-2222-2222-222222222222",
     "title": "Student Club Networking Night",
     "date": "2026-04-24T01:00:00Z",
-    "location": "Student Pavilion, Tempe"
+    "location": "Student Pavilion, Tempe",
+    "latitude": 33.41945,
+    "longitude": -111.93085
   },
   {
     "id": "33333333-3333-3333-3333-333333333333",
     "title": "Downtown Phoenix Tech Talk",
     "date": "2026-04-26T00:30:00Z",
-    "location": "ASU Downtown Campus, Phoenix"
+    "location": "ASU Downtown Campus, Phoenix",
+    "latitude": 33.4511,
+    "longitude": -112.0723
   }
 ]

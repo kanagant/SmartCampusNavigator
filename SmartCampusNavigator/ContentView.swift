@@ -1,7 +1,5 @@
 import SwiftUI
-import MapKit
 import CoreData
-import CoreLocation
 import Combine
 
 struct ContentView: View {
@@ -10,38 +8,38 @@ struct ContentView: View {
     var body: some View {
         TabView {
             DashboardView()
-                .tabItem { Label("Dashboard", systemImage: "house") }
+                .tabItem {
+                    Label("Dashboard", systemImage: "house")
+                }
 
             ScheduleView(context: context)
-                .tabItem { Label("Schedule", systemImage: "calendar") }
+                .tabItem {
+                    Label("Schedule", systemImage: "calendar")
+                }
 
             TasksView(context: context)
-                .tabItem { Label("Tasks", systemImage: "checkmark.circle") }
+                .tabItem {
+                    Label("Tasks", systemImage: "checkmark.circle")
+                }
 
             CampusMapView()
-                .tabItem { Label("Map", systemImage: "map") }
+                .tabItem {
+                    Label("Map", systemImage: "map")
+                }
 
             EventsView()
-                .tabItem { Label("Events", systemImage: "bell") }
+                .tabItem {
+                    Label("Events", systemImage: "bell")
+                }
         }
     }
 }
 
 struct DashboardView: View {
-    @FetchRequest(
-        sortDescriptors: [NSSortDescriptor(keyPath: \ScheduleItem.start, ascending: true)],
-        predicate: NSPredicate(format: "start >= %@", Date() as NSDate)
-    ) private var upcoming: FetchedResults<ScheduleItem>
-
-    @FetchRequest(
-        sortDescriptors: [NSSortDescriptor(keyPath: \TaskItem.dueDate, ascending: true)],
-        predicate: NSPredicate(format: "isCompleted == NO")
-    ) private var tasks: FetchedResults<TaskItem>
+    @Environment(\.managedObjectContext) private var context
+    @StateObject private var vm = DashboardViewModel()
 
     var body: some View {
-        let topThreeClasses = Array(upcoming.prefix(3))
-        let dueSoonTasks = Array(tasks.prefix(5))
-
         NavigationStack {
             List {
                 Section {
@@ -52,14 +50,13 @@ struct DashboardView: View {
                 }
 
                 Section("Upcoming Classes") {
-                    if topThreeClasses.isEmpty {
+                    if vm.upcomingClasses.isEmpty {
                         Text("No upcoming classes yet. Open Schedule and tap Add to create one.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .padding(.vertical, 6)
                     } else {
-                        ForEach(topThreeClasses.indices, id: \.self) { index in
-                            let item = topThreeClasses[index]
+                        ForEach(vm.upcomingClasses, id: \.objectID) { item in
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(item.title ?? "Untitled")
                                     .font(.headline)
@@ -79,14 +76,13 @@ struct DashboardView: View {
                 }
 
                 Section("Tasks Due Soon") {
-                    if dueSoonTasks.isEmpty {
+                    if vm.openTasks.isEmpty {
                         Text("No open tasks right now. Open Tasks and tap Add when you have something due.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .padding(.vertical, 6)
                     } else {
-                        ForEach(dueSoonTasks.indices, id: \.self) { index in
-                            let task = dueSoonTasks[index]
+                        ForEach(vm.openTasks, id: \.objectID) { task in
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(task.title ?? "Untitled")
                                     .font(.headline)
@@ -118,6 +114,12 @@ struct DashboardView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Dashboard")
+            .onAppear {
+                vm.refresh(using: context)
+            }
+            .refreshable {
+                vm.refresh(using: context)
+            }
         }
     }
 }
@@ -129,6 +131,7 @@ final class ScheduleViewModel: ObservableObject {
     @Published var start = Date()
     @Published var end = Date().addingTimeInterval(3600)
     @Published var location = ""
+    @Published var saveError: String?
 
     init(context: NSManagedObjectContext) {
         self.context = context
@@ -142,13 +145,25 @@ final class ScheduleViewModel: ObservableObject {
         item.end = end
         item.location = location
 
-        try? context.save()
-        clear()
+        do {
+            try context.save()
+            saveError = nil
+            clear()
+        } catch {
+            saveError = "Could not save this class."
+        }
     }
 
     func delete(_ offsets: IndexSet, from list: FetchedResults<ScheduleItem>) {
-        offsets.map { list[$0] }.forEach(context.delete)
-        try? context.save()
+        for index in offsets {
+            context.delete(list[index])
+        }
+        do {
+            try context.save()
+            saveError = nil
+        } catch {
+            saveError = "Could not delete."
+        }
     }
 
     func clear() {
@@ -224,6 +239,16 @@ struct ScheduleView: View {
                     }
                 }
             }
+            .alert("Save problem", isPresented: Binding(
+                get: { vm.saveError != nil },
+                set: { if !$0 { vm.saveError = nil } }
+            )) {
+                Button("OK", role: .cancel) {
+                    vm.saveError = nil
+                }
+            } message: {
+                Text(vm.saveError ?? "")
+            }
             .sheet(isPresented: $showAdd) {
                 NavigationStack {
                     Form {
@@ -251,7 +276,9 @@ struct ScheduleView: View {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Save") {
                                 vm.add()
-                                showAdd = false
+                                if vm.saveError == nil {
+                                    showAdd = false
+                                }
                             }
                         }
                     }
@@ -266,6 +293,7 @@ final class TasksViewModel: ObservableObject {
 
     @Published var title = ""
     @Published var dueDate: Date? = nil
+    @Published var saveError: String?
 
     init(context: NSManagedObjectContext) {
         self.context = context
@@ -278,18 +306,35 @@ final class TasksViewModel: ObservableObject {
         task.dueDate = dueDate
         task.isCompleted = false
 
-        try? context.save()
-        clear()
+        do {
+            try context.save()
+            saveError = nil
+            clear()
+        } catch {
+            saveError = "Could not save this task."
+        }
     }
 
     func toggle(_ task: TaskItem) {
         task.isCompleted.toggle()
-        try? context.save()
+        do {
+            try context.save()
+            saveError = nil
+        } catch {
+            saveError = "Could not update the task."
+        }
     }
 
     func delete(_ offsets: IndexSet, from list: FetchedResults<TaskItem>) {
-        offsets.map { list[$0] }.forEach(context.delete)
-        try? context.save()
+        for index in offsets {
+            context.delete(list[index])
+        }
+        do {
+            try context.save()
+            saveError = nil
+        } catch {
+            saveError = "Could not delete."
+        }
     }
 
     func clear() {
@@ -364,6 +409,16 @@ struct TasksView: View {
                     }
                 }
             }
+            .alert("Save problem", isPresented: Binding(
+                get: { vm.saveError != nil },
+                set: { if !$0 { vm.saveError = nil } }
+            )) {
+                Button("OK", role: .cancel) {
+                    vm.saveError = nil
+                }
+            } message: {
+                Text(vm.saveError ?? "")
+            }
             .sheet(isPresented: $showAdd) {
                 NavigationStack {
                     Form {
@@ -393,208 +448,14 @@ struct TasksView: View {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Save") {
                                 vm.add()
-                                showAdd = false
+                                if vm.saveError == nil {
+                                    showAdd = false
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-struct CampusLocation: Identifiable, Codable, Hashable {
-    let id: UUID
-    let name: String
-    let latitude: Double
-    let longitude: Double
-}
-
-final class LocationService: NSObject, ObservableObject, CLLocationManagerDelegate {
-    private let manager = CLLocationManager()
-    @Published var userLocation: CLLocation?
-
-    override init() {
-        super.init()
-        manager.delegate = self
-    }
-
-    func request() {
-        manager.requestWhenInUseAuthorization()
-        manager.startUpdatingLocation()
-    }
-
-    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        let latest = locations.last
-        Task { @MainActor in
-            self.userLocation = latest
-        }
-    }
-}
-
-final class CampusMapViewModel: ObservableObject {
-    @Published var position: MapCameraPosition = .userLocation(fallback: .automatic)
-    @Published private(set) var lastUserCoordinate: CLLocationCoordinate2D?
-
-    private let locationService = LocationService()
-    private var cancellables = Set<AnyCancellable>()
-    private var latitudeDelta = 0.025
-    private var longitudeDelta = 0.025
-    private var didApplyInitialRegion = false
-
-    init() {
-        locationService.$userLocation
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] location in
-                guard let self else {
-                    return
-                }
-                guard let coordinate = location?.coordinate else {
-                    return
-                }
-                self.lastUserCoordinate = coordinate
-                if !self.didApplyInitialRegion {
-                    self.didApplyInitialRegion = true
-                    self.applyRegion(center: coordinate)
-                }
-            }
-            .store(in: &cancellables)
-    }
-
-    func onAppear() {
-        locationService.request()
-    }
-
-    func recenter() {
-        if let center = lastUserCoordinate {
-            applyRegion(center: center)
-        } else {
-            didApplyInitialRegion = false
-            position = .userLocation(fallback: .automatic)
-            locationService.request()
-        }
-    }
-
-    func zoomIn() {
-        latitudeDelta = max(0.0025, latitudeDelta * 0.62)
-        longitudeDelta = max(0.0025, longitudeDelta * 0.62)
-        if let center = lastUserCoordinate {
-            applyRegion(center: center)
-        }
-    }
-
-    func zoomOut() {
-        latitudeDelta = min(0.45, latitudeDelta * 1.48)
-        longitudeDelta = min(0.55, longitudeDelta * 1.48)
-        if let center = lastUserCoordinate {
-            applyRegion(center: center)
-        }
-    }
-
-    private func applyRegion(center: CLLocationCoordinate2D) {
-        let span = MKCoordinateSpan(
-            latitudeDelta: latitudeDelta,
-            longitudeDelta: longitudeDelta
-        )
-        let region = MKCoordinateRegion(center: center, span: span)
-        position = .region(region)
-    }
-}
-
-struct CampusMapView: View {
-    @StateObject private var vm = CampusMapViewModel()
-
-    var body: some View {
-        NavigationStack {
-            Map(position: $vm.position) {
-                UserAnnotation()
-            }
-            .ignoresSafeArea(edges: .bottom)
-            .navigationTitle("Campus Map")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("Zoom +") {
-                        vm.zoomIn()
-                    }
-
-                    Button("Zoom -") {
-                        vm.zoomOut()
-                    }
-
-                    Button("Recenter") {
-                        vm.recenter()
-                    }
-                }
-            }
-        }
-        .onAppear {
-            vm.onAppear()
-        }
-    }
-}
-
-struct CampusEvent: Identifiable, Hashable, Codable {
-    let id: String
-    let title: String
-    let date: Date
-    let location: String
-}
-
-struct EventsAPIService {
-    private static let remoteURLStrings = [
-        "https://raw.githubusercontent.com/anagantikrutika/SmartCampusNavigator/main/SmartCampusNavigator/campus_events.json",
-        "https://raw.githubusercontent.com/anagantikrutika/SmartCampusNavigator/master/SmartCampusNavigator/campus_events.json"
-    ]
-
-    func fetch() async throws -> [CampusEvent] {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-
-        for urlString in Self.remoteURLStrings {
-            guard let url = URL(string: urlString) else {
-                continue
-            }
-            do {
-                let (data, response) = try await URLSession.shared.data(from: url)
-                if let http = response as? HTTPURLResponse,
-                   (200..<300).contains(http.statusCode) {
-                    let events = try decoder.decode([CampusEvent].self, from: data)
-                    return events
-                }
-            } catch {
-                continue
-            }
-        }
-
-        guard let localURL = Bundle.main.url(forResource: "campus_events", withExtension: "json") else {
-            throw URLError(.fileDoesNotExist)
-        }
-        let data = try Data(contentsOf: localURL)
-        return try decoder.decode([CampusEvent].self, from: data)
-    }
-}
-
-final class EventsViewModel: ObservableObject {
-    @Published var events: [CampusEvent] = []
-    @Published var loading = false
-    @Published var loadError: String?
-
-    private let api = EventsAPIService()
-
-    @MainActor
-    func load() async {
-        loading = true
-        loadError = nil
-
-        defer {
-            loading = false
-        }
-
-        do {
-            events = try await api.fetch()
-        } catch {
-            loadError = "Failed to load"
         }
     }
 }
@@ -607,17 +468,28 @@ struct EventsView: View {
             Group {
                 if vm.loading {
                     ProgressView("Loading events…")
-                        .padding()
+                        .padding(.vertical, 24)
                 } else if let message = vm.loadError {
-                    VStack(spacing: 12) {
+                    VStack(spacing: 16) {
+                        Image(systemName: "wifi.exclamationmark")
+                            .font(.largeTitle)
+                            .foregroundStyle(.secondary)
                         Text(message)
                             .font(.headline)
-                        Text("Check your connection and try again.")
+                            .multilineTextAlignment(.center)
+                        Text("Try again after checking your connection.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
+                        Button("Retry") {
+                            Task {
+                                await vm.load()
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
                     }
-                    .padding()
+                    .frame(maxWidth: .infinity)
+                    .padding(24)
                 } else {
                     List {
                         if vm.events.isEmpty {
@@ -630,14 +502,14 @@ struct EventsView: View {
                         } else {
                             Section("ASU area") {
                                 ForEach(vm.events) { event in
-                                    VStack(alignment: .leading, spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 10) {
                                         Text(event.title)
                                             .font(.headline)
 
-                                        HStack(spacing: 8) {
+                                        HStack(alignment: .top, spacing: 10) {
                                             Image(systemName: "calendar")
                                                 .foregroundStyle(.secondary)
-                                            VStack(alignment: .leading, spacing: 2) {
+                                            VStack(alignment: .leading, spacing: 4) {
                                                 Text(event.date, style: .date)
                                                 Text(event.date, style: .time)
                                             }
@@ -649,7 +521,7 @@ struct EventsView: View {
                                             .font(.subheadline)
                                             .foregroundStyle(.secondary)
                                     }
-                                    .padding(.vertical, 4)
+                                    .padding(.vertical, 6)
                                 }
                             }
                         }
