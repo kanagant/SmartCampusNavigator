@@ -434,14 +434,68 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
 
 final class CampusMapViewModel: ObservableObject {
     @Published var position: MapCameraPosition = .userLocation(fallback: .automatic)
+    @Published private(set) var lastUserCoordinate: CLLocationCoordinate2D?
+
     private let locationService = LocationService()
+    private var cancellables = Set<AnyCancellable>()
+    private var zoomMeters: Double = 750
+    private var didApplyInitialZoom = false
+
+    init() {
+        locationService.$userLocation
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] location in
+                guard let self else {
+                    return
+                }
+                guard let coordinate = location?.coordinate else {
+                    return
+                }
+                self.lastUserCoordinate = coordinate
+                if !self.didApplyInitialZoom {
+                    self.didApplyInitialZoom = true
+                    self.applyCamera(center: coordinate, distance: self.zoomMeters)
+                }
+            }
+            .store(in: &cancellables)
+    }
 
     func onAppear() {
         locationService.request()
     }
 
     func recenter() {
-        position = .userLocation(fallback: .automatic)
+        if let center = lastUserCoordinate {
+            applyCamera(center: center, distance: zoomMeters)
+        } else {
+            didApplyInitialZoom = false
+            position = .userLocation(fallback: .automatic)
+            locationService.request()
+        }
+    }
+
+    func zoomIn() {
+        zoomMeters = max(120, zoomMeters * 0.65)
+        if let center = lastUserCoordinate {
+            applyCamera(center: center, distance: zoomMeters)
+        }
+    }
+
+    func zoomOut() {
+        zoomMeters = min(12000, zoomMeters * 1.45)
+        if let center = lastUserCoordinate {
+            applyCamera(center: center, distance: zoomMeters)
+        }
+    }
+
+    private func applyCamera(center: CLLocationCoordinate2D, distance: Double) {
+        let camera = MapCamera(
+            centerCoordinate: center,
+            distance: distance,
+            heading: 0,
+            pitch: 0
+        )
+        position = .camera(camera)
     }
 }
 
@@ -457,7 +511,15 @@ struct CampusMapView: View {
             .navigationTitle("Campus Map")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("Zoom +") {
+                        vm.zoomIn()
+                    }
+
+                    Button("Zoom −") {
+                        vm.zoomOut()
+                    }
+
                     Button("Recenter") {
                         vm.recenter()
                     }
@@ -470,16 +532,32 @@ struct CampusMapView: View {
     }
 }
 
-struct CampusEvent: Identifiable, Codable, Hashable {
-    let id: UUID
+struct CampusEvent: Identifiable, Hashable {
+    let id: String
     let title: String
     let date: Date
     let location: String
 }
 
 struct EventsAPIService {
+    private struct EonetEnvelope: Decodable {
+        let events: [EonetEvent]
+    }
+
+    private struct EonetEvent: Decodable {
+        let id: String
+        let title: String
+        let geometry: [EonetGeometry]
+    }
+
+    private struct EonetGeometry: Decodable {
+        let date: Date?
+        let coordinates: [Double]?
+    }
+
     func fetch() async throws -> [CampusEvent] {
-        let url = URL(string: "https://raw.githubusercontent.com/semihgtrk/mockjson/main/campus_events.json")!
+        let urlString = "https://eonet.gsfc.nasa.gov/api/v3/events?status=open&limit=30"
+        let url = URL(string: urlString)!
         let (data, response) = try await URLSession.shared.data(from: url)
 
         guard let httpResponse = response as? HTTPURLResponse,
@@ -489,7 +567,34 @@ struct EventsAPIService {
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode([CampusEvent].self, from: data)
+
+        let envelope = try decoder.decode(EonetEnvelope.self, from: data)
+
+        let mapped: [CampusEvent] = envelope.events.compactMap { event in
+            guard let geo = event.geometry.first else {
+                return nil
+            }
+
+            let when = geo.date ?? Date()
+
+            let place: String
+            if let coords = geo.coordinates, coords.count >= 2 {
+                let lon = coords[0]
+                let lat = coords[1]
+                place = String(format: "%.3f°, %.3f°", lat, lon)
+            } else {
+                place = "Location unavailable"
+            }
+
+            return CampusEvent(
+                id: event.id,
+                title: event.title,
+                date: when,
+                location: place
+            )
+        }
+
+        return mapped
     }
 }
 
