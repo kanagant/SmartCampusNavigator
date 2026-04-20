@@ -516,7 +516,7 @@ struct CampusMapView: View {
                         vm.zoomIn()
                     }
 
-                    Button("Zoom −") {
+                    Button("Zoom -") {
                         vm.zoomOut()
                     }
 
