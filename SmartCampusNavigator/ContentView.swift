@@ -438,8 +438,9 @@ final class CampusMapViewModel: ObservableObject {
 
     private let locationService = LocationService()
     private var cancellables = Set<AnyCancellable>()
-    private var zoomMeters: Double = 750
-    private var didApplyInitialZoom = false
+    private var latitudeDelta = 0.025
+    private var longitudeDelta = 0.025
+    private var didApplyInitialRegion = false
 
     init() {
         locationService.$userLocation
@@ -452,9 +453,9 @@ final class CampusMapViewModel: ObservableObject {
                     return
                 }
                 self.lastUserCoordinate = coordinate
-                if !self.didApplyInitialZoom {
-                    self.didApplyInitialZoom = true
-                    self.applyCamera(center: coordinate, distance: self.zoomMeters)
+                if !self.didApplyInitialRegion {
+                    self.didApplyInitialRegion = true
+                    self.applyRegion(center: coordinate)
                 }
             }
             .store(in: &cancellables)
@@ -466,36 +467,37 @@ final class CampusMapViewModel: ObservableObject {
 
     func recenter() {
         if let center = lastUserCoordinate {
-            applyCamera(center: center, distance: zoomMeters)
+            applyRegion(center: center)
         } else {
-            didApplyInitialZoom = false
+            didApplyInitialRegion = false
             position = .userLocation(fallback: .automatic)
             locationService.request()
         }
     }
 
     func zoomIn() {
-        zoomMeters = max(120, zoomMeters * 0.65)
+        latitudeDelta = max(0.0025, latitudeDelta * 0.62)
+        longitudeDelta = max(0.0025, longitudeDelta * 0.62)
         if let center = lastUserCoordinate {
-            applyCamera(center: center, distance: zoomMeters)
+            applyRegion(center: center)
         }
     }
 
     func zoomOut() {
-        zoomMeters = min(12000, zoomMeters * 1.45)
+        latitudeDelta = min(0.45, latitudeDelta * 1.48)
+        longitudeDelta = min(0.55, longitudeDelta * 1.48)
         if let center = lastUserCoordinate {
-            applyCamera(center: center, distance: zoomMeters)
+            applyRegion(center: center)
         }
     }
 
-    private func applyCamera(center: CLLocationCoordinate2D, distance: Double) {
-        let camera = MapCamera(
-            centerCoordinate: center,
-            distance: distance,
-            heading: 0,
-            pitch: 0
+    private func applyRegion(center: CLLocationCoordinate2D) {
+        let span = MKCoordinateSpan(
+            latitudeDelta: latitudeDelta,
+            longitudeDelta: longitudeDelta
         )
-        position = .camera(camera)
+        let region = MKCoordinateRegion(center: center, span: span)
+        position = .region(region)
     }
 }
 
@@ -532,7 +534,7 @@ struct CampusMapView: View {
     }
 }
 
-struct CampusEvent: Identifiable, Hashable {
+struct CampusEvent: Identifiable, Hashable, Codable {
     let id: String
     let title: String
     let date: Date
@@ -540,61 +542,36 @@ struct CampusEvent: Identifiable, Hashable {
 }
 
 struct EventsAPIService {
-    private struct EonetEnvelope: Decodable {
-        let events: [EonetEvent]
-    }
-
-    private struct EonetEvent: Decodable {
-        let id: String
-        let title: String
-        let geometry: [EonetGeometry]
-    }
-
-    private struct EonetGeometry: Decodable {
-        let date: Date?
-        let coordinates: [Double]?
-    }
+    private static let remoteURLStrings = [
+        "https://raw.githubusercontent.com/anagantikrutika/SmartCampusNavigator/main/SmartCampusNavigator/campus_events.json",
+        "https://raw.githubusercontent.com/anagantikrutika/SmartCampusNavigator/master/SmartCampusNavigator/campus_events.json"
+    ]
 
     func fetch() async throws -> [CampusEvent] {
-        let urlString = "https://eonet.gsfc.nasa.gov/api/v3/events?status=open&limit=30"
-        let url = URL(string: urlString)!
-        let (data, response) = try await URLSession.shared.data(from: url)
-
-        guard let httpResponse = response as? HTTPURLResponse,
-              (200..<300).contains(httpResponse.statusCode) else {
-            throw URLError(.badServerResponse)
-        }
-
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
 
-        let envelope = try decoder.decode(EonetEnvelope.self, from: data)
-
-        let mapped: [CampusEvent] = envelope.events.compactMap { event in
-            guard let geo = event.geometry.first else {
-                return nil
+        for urlString in Self.remoteURLStrings {
+            guard let url = URL(string: urlString) else {
+                continue
             }
-
-            let when = geo.date ?? Date()
-
-            let place: String
-            if let coords = geo.coordinates, coords.count >= 2 {
-                let lon = coords[0]
-                let lat = coords[1]
-                place = String(format: "%.3f°, %.3f°", lat, lon)
-            } else {
-                place = "Location unavailable"
+            do {
+                let (data, response) = try await URLSession.shared.data(from: url)
+                if let http = response as? HTTPURLResponse,
+                   (200..<300).contains(http.statusCode) {
+                    let events = try decoder.decode([CampusEvent].self, from: data)
+                    return events
+                }
+            } catch {
+                continue
             }
-
-            return CampusEvent(
-                id: event.id,
-                title: event.title,
-                date: when,
-                location: place
-            )
         }
 
-        return mapped
+        guard let localURL = Bundle.main.url(forResource: "campus_events", withExtension: "json") else {
+            throw URLError(.fileDoesNotExist)
+        }
+        let data = try Data(contentsOf: localURL)
+        return try decoder.decode([CampusEvent].self, from: data)
     }
 }
 
@@ -645,13 +622,13 @@ struct EventsView: View {
                     List {
                         if vm.events.isEmpty {
                             Section {
-                                Text("No events to show right now.")
+                                Text("No campus events to show right now.")
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .padding(.vertical, 8)
                             }
                         } else {
-                            Section {
+                            Section("ASU area") {
                                 ForEach(vm.events) { event in
                                     VStack(alignment: .leading, spacing: 8) {
                                         Text(event.title)
@@ -660,12 +637,15 @@ struct EventsView: View {
                                         HStack(spacing: 8) {
                                             Image(systemName: "calendar")
                                                 .foregroundStyle(.secondary)
-                                            Text(event.date, style: .date)
-                                                .font(.subheadline)
-                                                .foregroundStyle(.secondary)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(event.date, style: .date)
+                                                Text(event.date, style: .time)
+                                            }
+                                            .font(.subheadline)
+                                            .foregroundStyle(.secondary)
                                         }
 
-                                        Label(event.location, systemImage: "mappin.and.ellipse")
+                                        Label(event.location, systemImage: "building.columns")
                                             .font(.subheadline)
                                             .foregroundStyle(.secondary)
                                     }
@@ -677,7 +657,7 @@ struct EventsView: View {
                     .listStyle(.insetGrouped)
                 }
             }
-            .navigationTitle("Events")
+            .navigationTitle("Campus Events")
         }
         .task {
             await vm.load()
