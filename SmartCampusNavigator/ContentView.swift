@@ -42,40 +42,81 @@ struct DashboardView: View {
         let topThreeClasses = Array(upcoming.prefix(3))
         let dueSoonTasks = Array(tasks.prefix(5))
 
-        return NavigationStack {
+        NavigationStack {
             List {
+                Section {
+                    Text("Your next classes and open tasks appear here. Use the tabs to add items or open the map and events list.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 4)
+                }
+
                 Section("Upcoming Classes") {
-                    ForEach(topThreeClasses.indices, id: \.self) { index in
-                        let item = topThreeClasses[index]
+                    if topThreeClasses.isEmpty {
+                        Text("No upcoming classes yet. Open Schedule and tap Add to create one.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 6)
+                    } else {
+                        ForEach(topThreeClasses.indices, id: \.self) { index in
+                            let item = topThreeClasses[index]
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(item.title ?? "Untitled")
+                                    .font(.headline)
 
-                        VStack(alignment: .leading) {
-                            Text(item.title ?? "")
-
-                            if let start = item.start {
-                                Text(start, style: .time)
+                                if let start = item.start {
+                                    HStack(spacing: 8) {
+                                        Text(start, style: .date)
+                                        Text(start, style: .time)
+                                    }
+                                    .font(.subheadline)
                                     .foregroundStyle(.secondary)
+                                }
                             }
+                            .padding(.vertical, 4)
                         }
                     }
                 }
 
                 Section("Tasks Due Soon") {
-                    ForEach(dueSoonTasks.indices, id: \.self) { index in
-                        let task = dueSoonTasks[index]
-                        Text(task.title ?? "")
+                    if dueSoonTasks.isEmpty {
+                        Text("No open tasks right now. Open Tasks and tap Add when you have something due.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 6)
+                    } else {
+                        ForEach(dueSoonTasks.indices, id: \.self) { index in
+                            let task = dueSoonTasks[index]
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(task.title ?? "Untitled")
+                                    .font(.headline)
+
+                                if let due = task.dueDate {
+                                    Text(due, style: .date)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
                     }
                 }
 
                 Section("Quick Links") {
-                    NavigationLink("Open Map") {
+                    NavigationLink {
                         CampusMapView()
+                    } label: {
+                        Label("Campus Map", systemImage: "map")
                     }
 
-                    NavigationLink("View Events") {
+                    NavigationLink {
                         EventsView()
+                    } label: {
+                        Label("Events", systemImage: "calendar")
                     }
                 }
             }
+            .listStyle(.insetGrouped)
             .navigationTitle("Dashboard")
         }
     }
@@ -138,19 +179,43 @@ struct ScheduleView: View {
                 ForEach(items.indices, id: \.self) { index in
                     let item = items[index]
 
-                    VStack(alignment: .leading) {
-                        Text(item.title ?? "")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.title ?? "Untitled")
+                            .font(.headline)
 
                         if let start = item.start {
-                            Text(start, style: .date)
-                                .foregroundStyle(.secondary)
+                            HStack(spacing: 8) {
+                                Text(start, style: .date)
+                                Text(start, style: .time)
+                            }
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        }
+
+                        if let end = item.end {
+                            HStack(spacing: 4) {
+                                Text("Ends")
+                                Text(end, style: .time)
+                            }
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        }
+
+                        if let place = item.location?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                            if !place.isEmpty {
+                                Label(place, systemImage: "mappin.and.ellipse")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
+                    .padding(.vertical, 4)
                 }
                 .onDelete { offsets in
                     vm.delete(offsets, from: items)
                 }
             }
+            .listStyle(.insetGrouped)
             .navigationTitle("Schedule")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -162,10 +227,18 @@ struct ScheduleView: View {
             .sheet(isPresented: $showAdd) {
                 NavigationStack {
                     Form {
-                        TextField("Title", text: $vm.title)
-                        DatePicker("Start", selection: $vm.start)
-                        DatePicker("End", selection: $vm.end)
-                        TextField("Location", text: $vm.location)
+                        Section {
+                            TextField("Title", text: $vm.title)
+                        }
+
+                        Section("When") {
+                            DatePicker("Start", selection: $vm.start)
+                            DatePicker("End", selection: $vm.end)
+                        }
+
+                        Section("Where") {
+                            TextField("Location", text: $vm.location)
+                        }
                     }
                     .navigationTitle("New Class")
                     .toolbar {
@@ -245,27 +318,44 @@ struct TasksView: View {
                 ForEach(items.indices, id: \.self) { index in
                     let task = items[index]
 
-                    HStack {
+                    HStack(alignment: .top, spacing: 14) {
                         Button {
                             vm.toggle(task)
                         } label: {
                             Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")
+                                .font(.title2)
+                                .symbolRenderingMode(.hierarchical)
                         }
+                        .buttonStyle(.plain)
 
-                        VStack(alignment: .leading) {
-                            Text(task.title ?? "")
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(task.title ?? "Untitled")
+                                .font(.headline)
+                                .strikethrough(task.isCompleted)
+                                .foregroundStyle(task.isCompleted ? .secondary : .primary)
 
                             if let due = task.dueDate {
-                                Text(due, style: .date)
-                                    .foregroundStyle(.secondary)
+                                HStack(spacing: 4) {
+                                    Text("Due")
+                                    Text(due, style: .date)
+                                }
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            } else {
+                                Text("No due date")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.tertiary)
                             }
                         }
+                        .padding(.vertical, 2)
                     }
+                    .padding(.vertical, 4)
                 }
                 .onDelete { offsets in
                     vm.delete(offsets, from: items)
                 }
             }
+            .listStyle(.insetGrouped)
             .navigationTitle("Tasks")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -277,15 +367,20 @@ struct TasksView: View {
             .sheet(isPresented: $showAdd) {
                 NavigationStack {
                     Form {
-                        TextField("Title", text: $vm.title)
-                        DatePicker(
-                            "Due",
-                            selection: Binding(
-                                get: { vm.dueDate ?? Date() },
-                                set: { vm.dueDate = $0 }
-                            ),
-                            displayedComponents: .date
-                        )
+                        Section {
+                            TextField("Title", text: $vm.title)
+                        }
+
+                        Section("Due date") {
+                            DatePicker(
+                                "Due",
+                                selection: Binding(
+                                    get: { vm.dueDate ?? Date() },
+                                    set: { vm.dueDate = $0 }
+                                ),
+                                displayedComponents: .date
+                            )
+                        }
                     }
                     .navigationTitle("New Task")
                     .toolbar {
@@ -360,8 +455,9 @@ struct CampusMapView: View {
             }
             .ignoresSafeArea(edges: .bottom)
             .navigationTitle("Campus Map")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("Recenter") {
                         vm.recenter()
                     }
@@ -400,7 +496,6 @@ struct EventsAPIService {
 final class EventsViewModel: ObservableObject {
     @Published var events: [CampusEvent] = []
     @Published var loading = false
-    /// User-visible load failure (renamed so `catch` never shadows this property).
     @Published var loadError: String?
 
     private let api = EventsAPIService()
@@ -429,22 +524,52 @@ struct EventsView: View {
         NavigationStack {
             Group {
                 if vm.loading {
-                    ProgressView()
+                    ProgressView("Loading events…")
+                        .padding()
                 } else if let message = vm.loadError {
-                    Text(message)
+                    VStack(spacing: 12) {
+                        Text(message)
+                            .font(.headline)
+                        Text("Check your connection and try again.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding()
                 } else {
-                    List(vm.events) { event in
-                        VStack(alignment: .leading) {
-                            Text(event.title)
-                                .font(.headline)
+                    List {
+                        if vm.events.isEmpty {
+                            Section {
+                                Text("No events to show right now.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.vertical, 8)
+                            }
+                        } else {
+                            Section {
+                                ForEach(vm.events) { event in
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        Text(event.title)
+                                            .font(.headline)
 
-                            Text(event.date, style: .date)
-                                .foregroundStyle(.secondary)
+                                        HStack(spacing: 8) {
+                                            Image(systemName: "calendar")
+                                                .foregroundStyle(.secondary)
+                                            Text(event.date, style: .date)
+                                                .font(.subheadline)
+                                                .foregroundStyle(.secondary)
+                                        }
 
-                            Text(event.location)
-                                .foregroundStyle(.secondary)
+                                        Label(event.location, systemImage: "mappin.and.ellipse")
+                                            .font(.subheadline)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .padding(.vertical, 4)
+                                }
+                            }
                         }
                     }
+                    .listStyle(.insetGrouped)
                 }
             }
             .navigationTitle("Events")
