@@ -1,17 +1,13 @@
-//
-//  SmartCampusNavigatorApp.swift
-//  SmartCampusNavigator
-//
-//  Created by Madhuri on 22/03/26.
-//
-
 import SwiftUI
+import CoreData
 
 @main
 struct SmartCampusNavigatorApp: App {
+    let persistenceController = PersistenceController.shared
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .environment(\.managedObjectContext, persistenceController.container.viewContext)
         }
     }
 }
